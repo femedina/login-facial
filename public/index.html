@@ -1,0 +1,161 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Login - Facial Login</title>
+    <link rel="stylesheet" href="css/style.css">
+    <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+    <script src="js/face-logic.js"></script>
+</head>
+<body>
+    <div class="container">
+        <h1>Login</h1>
+        
+        <div id="step-identify">
+            <div class="video-container">
+                <video id="video" autoplay muted playsinline></video>
+                <canvas id="canvas"></canvas>
+            </div>
+            <p id="instruction">Looking for face...</p>
+        </div>
+
+        <div id="step-password" style="display: none;">
+            <h2 id="greeting">Hello, User</h2>
+            <div class="input-group" style="margin-top: 1rem;">
+                <label for="password">Enter Password</label>
+                <input type="password" id="password" placeholder="********">
+            </div>
+            <button id="btn-login">Login</button>
+            <button id="btn-retry" style="background-color: #334155; margin-top: 0.5rem;">Not you? Retry</button>
+        </div>
+
+        <div id="status" class="status-message"></div>
+        
+        <a href="register.html" class="secondary-link">Create an account</a>
+    </div>
+
+    <script>
+        const video = document.getElementById('video');
+        const canvas = document.getElementById('canvas');
+        const stepIdentify = document.getElementById('step-identify');
+        const stepPassword = document.getElementById('step-password');
+        const greeting = document.getElementById('greeting');
+        const instruction = document.getElementById('instruction');
+        const statusDiv = document.getElementById('status');
+        
+        const faceLogic = new FaceLogic(video, canvas);
+        let faceMatcher = null;
+        let detectedUser = null;
+
+        async function init() {
+            setStatus('Loading system...', 'normal');
+            
+            try {
+                await faceLogic.loadModels();
+                
+                // Load users
+                const res = await fetch('/api/users/descriptors');
+                const users = await res.json();
+                
+                if (users.length > 0) {
+                    const labeledDescriptors = users.map(u => {
+                        const descriptors = u.descriptors.map(d => new Float32Array(d));
+                        return new faceapi.LabeledFaceDescriptors(u.label, descriptors);
+                    });
+                    faceMatcher = new faceapi.FaceMatcher(labeledDescriptors, 0.6);
+                }
+                
+                setStatus('Starting camera...', 'normal');
+                await faceLogic.startCamera();
+                setStatus('', 'normal');
+                statusDiv.style.display = 'none';
+                
+                detectLoop();
+            } catch (err) {
+                console.error(err);
+                setStatus('Error initializing system', 'error');
+            }
+        }
+
+        function setStatus(msg, type) {
+            statusDiv.textContent = msg;
+            statusDiv.className = 'status-message ' + type;
+            statusDiv.style.display = msg ? 'block' : 'none';
+        }
+
+        async function detectLoop() {
+            if (stepPassword.style.display === 'block') return;
+
+            const detection = await faceLogic.detectSingleFace();
+            faceLogic.drawDetections(detection);
+
+            if (detection) {
+                if (!faceMatcher) {
+                    instruction.textContent = "No users registered.";
+                    return;
+                }
+
+                const match = faceMatcher.findBestMatch(detection.descriptor);
+                
+                if (match.label !== 'unknown') {
+                    // Found user!
+                    instruction.textContent = `Identified: ${match.label} (${Math.round((1-match.distance)*100)}%)`;
+                    
+                    // Auto-transition if confidence is good
+                    // Wait a moment to confirm? 
+                    // Let's just transition.
+                    detectedUser = match.label;
+                    showPasswordStep();
+                } else {
+                    instruction.textContent = "Unknown face";
+                }
+            }
+
+            requestAnimationFrame(detectLoop);
+        }
+
+        function showPasswordStep() {
+            stepIdentify.style.display = 'none';
+            stepPassword.style.display = 'block';
+            greeting.textContent = `Hello, ${detectedUser}`;
+            faceLogic.stopCamera();
+        }
+
+        document.getElementById('btn-retry').onclick = () => {
+            stepPassword.style.display = 'none';
+            stepIdentify.style.display = 'block';
+            faceLogic.startCamera();
+            detectLoop();
+        };
+
+        document.getElementById('btn-login').onclick = async () => {
+            const password = document.getElementById('password').value;
+            
+            setStatus('Verifying...', 'normal');
+            
+            try {
+                const res = await fetch('/api/login', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({
+                        name: detectedUser,
+                        password
+                    })
+                });
+                
+                const data = await res.json();
+                if (res.ok) {
+                    setStatus('Login Successful!', 'success');
+                } else {
+                    setStatus('Error: ' + data.error, 'error');
+                }
+            } catch (err) {
+                setStatus('Network error', 'error');
+            }
+        };
+
+        init();
+    </script>
+</body>
+</html>

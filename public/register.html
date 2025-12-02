@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Register - Facial Login</title>
+    <link rel="stylesheet" href="css/style.css" />
+    <script src="https://cdn.jsdelivr.net/npm/face-api.js@0.22.2/dist/face-api.min.js"></script>
+    <script src="js/face-logic.js"></script>
+  </head>
+  <body>
+    <div class="container">
+      <h1>Create Account</h1>
+
+      <div class="input-group">
+        <label for="name">Full Name</label>
+        <input type="text" id="name" placeholder="John Doe" />
+      </div>
+
+      <div class="input-group">
+        <label for="password">Password</label>
+        <input type="password" id="password" placeholder="********" />
+      </div>
+
+      <div class="video-container">
+        <video id="video" autoplay muted playsinline></video>
+        <canvas id="canvas"></canvas>
+      </div>
+
+      <div class="pose-indicator">
+        <div id="pose-front" class="pose-item">Front</div>
+        <div id="pose-left" class="pose-item">Left</div>
+        <div id="pose-right" class="pose-item">Right</div>
+        <div id="pose-up" class="pose-item">Up</div>
+      </div>
+
+      <div id="status" class="status-message"></div>
+
+      <button id="btn-capture" disabled>Start Capture</button>
+      <button id="btn-submit" style="display: none; margin-top: 1rem">
+        Register
+      </button>
+
+      <a href="index.html" class="secondary-link"
+        >Already have an account? Login</a
+      >
+    </div>
+
+    <script>
+      const video = document.getElementById("video");
+      const canvas = document.getElementById("canvas");
+      const btnCapture = document.getElementById("btn-capture");
+      const btnSubmit = document.getElementById("btn-submit");
+      const statusDiv = document.getElementById("status");
+
+      const faceLogic = new FaceLogic(video, canvas);
+
+      const requiredPoses = ["front", "left", "right", "up"];
+      let currentPoseIndex = 0;
+      let capturedDescriptors = [];
+      let isCapturing = false;
+
+      async function init() {
+        setStatus("Loading models...", "normal");
+        await faceLogic.loadModels();
+        setStatus("Starting camera...", "normal");
+        await faceLogic.startCamera();
+        setStatus("Ready. Please center your face.", "success");
+        btnCapture.disabled = false;
+        btnCapture.textContent = "Start Face Capture";
+
+        // Start detection loop for visual feedback
+        detectLoop();
+      }
+
+      function setStatus(msg, type) {
+        statusDiv.textContent = msg;
+        statusDiv.className = "status-message " + type;
+        statusDiv.style.display = "block";
+      }
+
+      function updatePoseUI() {
+        requiredPoses.forEach((pose, index) => {
+          const el = document.getElementById(`pose-${pose}`);
+          if (index < currentPoseIndex) {
+            el.className = "pose-item done";
+          } else if (index === currentPoseIndex) {
+            el.className = "pose-item active";
+          } else {
+            el.className = "pose-item";
+          }
+        });
+      }
+
+      async function detectLoop() {
+        if (capturedDescriptors.length === requiredPoses.length) return;
+
+        const detection = await faceLogic.detectSingleFace();
+        faceLogic.drawDetections(detection);
+
+        if (isCapturing && detection) {
+          const currentTarget = requiredPoses[currentPoseIndex];
+          const detectedPose = faceLogic.determinePose(detection.landmarks);
+
+          setStatus(`Please look ${currentTarget.toUpperCase()}`, "normal");
+
+          // Check if pose matches
+          // We can be lenient or strict.
+          // For 'front', we accept 'front'.
+          // For 'left', we accept 'left'.
+
+          if (detectedPose === currentTarget) {
+            // Capture!
+            // We need to wait a bit to ensure stability or just take it.
+            // Let's take it immediately for responsiveness, but maybe debounce.
+
+            capturedDescriptors.push(Array.from(detection.descriptor));
+            currentPoseIndex++;
+            updatePoseUI();
+
+            if (currentPoseIndex >= requiredPoses.length) {
+              isCapturing = false;
+              setStatus("All poses captured!", "success");
+              btnCapture.style.display = "none";
+              btnSubmit.style.display = "block";
+            } else {
+              // Small delay before next pose
+              await new Promise((r) => setTimeout(r, 1000));
+            }
+          }
+        }
+
+        requestAnimationFrame(detectLoop);
+      }
+
+      btnCapture.onclick = () => {
+        const name = document.getElementById("name").value;
+        const pass = document.getElementById("password").value;
+        if (!name || !pass) {
+          setStatus("Please fill name and password first.", "error");
+          return;
+        }
+
+        isCapturing = true;
+        updatePoseUI();
+      };
+
+      btnSubmit.onclick = async () => {
+        const name = document.getElementById("name").value;
+        const password = document.getElementById("password").value;
+
+        setStatus("Registering...", "normal");
+
+        try {
+          const res = await fetch("/api/register", {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify({
+              name,
+              password,
+              descriptors: capturedDescriptors,
+            }),
+          });
+
+          const data = await res.json();
+          if (res.ok) {
+            setStatus("Registration successful! Redirecting...", "success");
+            setTimeout(() => (window.location.href = "index.html"), 2000);
+          } else {
+            setStatus("Error: " + data.error, "error");
+          }
+        } catch (err) {
+          setStatus("Network error", "error");
+        }
+      };
+
+      init();
+    </script>
+  </body>
+</html>
